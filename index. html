@@ -1,0 +1,273 @@
+###### codigo del modelo #########
+import adafruit_dht
+import board
+import RPi.GPIO as GPIO
+
+class ModeloClima:
+    def __init__(self, pin_dht=board.D4, pin_led=18):
+        self.dht = adafruit_dht.DHT11(pin_dht)
+        self.led_pin = pin_led
+
+        GPIO.setmode(GPIO.BCM)
+        GPIO.setup(self.led_pin, GPIO.OUT)
+        GPIO.output(self.led_pin, GPIO.LOW)
+
+    def leer_datos(self):
+        try:
+            temperatura = self.dht.temperature
+            humedad = self.dht.humidity
+            return temperatura, humedad
+        except Exception:
+            return None, None
+
+    def controlar_led(self, temperatura):
+        if temperatura is not None and temperatura > 28:
+            GPIO.output(self.led_pin, GPIO.HIGH)
+            return "ENCENDIDO"
+        else:
+            GPIO.output(self.led_pin, GPIO.LOW)
+            return "APAGADO"
+
+
+  
+###### codigo del vista #########
+
+
+
+  
+from flask import Flask, render_template_string, jsonify
+
+class VistaWeb:
+    def __init__(self):
+        self.app = Flask(__name__)
+        self.datos = {}
+
+        @self.app.route("/")
+        def index():
+            # Página principal con JS para auto actualizar
+            html = """
+            <!DOCTYPE html>
+            <html lang="es">
+            <head>
+                <meta charset="UTF-8" />
+                <title>Datos Temperatura y Humedad - Raspberry Pi</title>
+                <style>
+                    body {
+                        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+                        background-color: #eef2f7;
+                        padding: 40px;
+                        color: #333;
+                    }
+                    h1 {
+                        text-align: center;
+                        margin-bottom: 20px;
+                        color: #2c3e50;
+                    }
+                    table {
+                        margin: 0 auto;
+                        border-collapse: collapse;
+                        width: 400px;
+                        box-shadow: 0 0 10px rgba(0,0,0,0.1);
+                        background: white;
+                        border-radius: 8px;
+                        overflow: hidden;
+                    }
+                    th, td {
+                        padding: 12px 20px;
+                        border-bottom: 1px solid #ddd;
+                        text-align: left;
+                        font-size: 1rem;
+                    }
+                    th {
+                        background-color: #3498db;
+                        color: white;
+                    }
+                    tr:hover {
+                        background-color: #f1f9ff;
+                    }
+                    .led-status {
+                        display: inline-block;
+                        width: 15px;
+                        height: 15px;
+                        border-radius: 50%;
+                        margin-left: 10px;
+                        vertical-align: middle;
+                    }
+                    .led-on {
+                        background-color: #27ae60;
+                        box-shadow: 0 0 8px #27ae60;
+                    }
+                    .led-off {
+                        background-color: #c0392b;
+                        box-shadow: 0 0 8px #c0392b;
+                    }
+                    #last-update {
+                        text-align: center;
+                        margin-top: 15px;
+                        font-style: italic;
+                        color: #555;
+                    }
+                    #no-data {
+                        text-align: center;
+                        color: #999;
+                        font-size: 1.1rem;
+                        margin-top: 30px;
+                    }
+                </style>
+            </head>
+            <body>
+                <h1>Datos Temperatura y Humedad</h1>
+                <div id="contenido">
+                    <p id="no-data">Cargando datos...</p>
+                </div>
+                <p id="last-update"></p>
+
+                <script>
+                    async function obtenerDatos() {
+                        try {
+                            const response = await fetch('/datos');
+                            if (!response.ok) throw new Error("Error al obtener datos");
+                            const data = await response.json();
+
+                            const contenido = document.getElementById('contenido');
+                            const lastUpdate = document.getElementById('last-update');
+
+                            if(Object.keys(data).length === 0) {
+                                contenido.innerHTML = '<p id="no-data">No hay datos disponibles.</p>';
+                                lastUpdate.textContent = '';
+                                return;
+                            }
+
+                            let ledClass = data.led === "ENCENDIDO" ? 'led-on' : 'led-off';
+
+                            contenido.innerHTML = `
+                                <table>
+                                    <tr><th>Clave</th><th>Valor</th></tr>
+                                    <tr><td>Temperatura</td><td>${data.temperatura}</td></tr>
+                                    <tr><td>Humedad</td><td>${data.humedad}</td></tr>
+                                    <tr><td>Estado LED</td>
+                                        <td>
+                                            ${data.led}
+                                            <span class="led-status ${ledClass}"></span>
+                                        </td>
+                                    </tr>
+                                </table>
+                            `;
+                            lastUpdate.textContent = 'Última actualización: ' + data.hora;
+                        } catch (e) {
+                            document.getElementById('contenido').innerHTML = '<p id="no-data">Error al cargar datos.</p>';
+                            document.getElementById('last-update').textContent = '';
+                            console.error(e);
+                        }
+                    }
+
+                    // Actualizar cada 3 segundos
+                    obtenerDatos();
+                    setInterval(obtenerDatos, 3000);
+                </script>
+            </body>
+            </html>
+            """
+            return render_template_string(html)
+
+        # Endpoint para devolver los datos JSON para el fetch de JS
+        @self.app.route("/datos")
+        def datos():
+            return jsonify(self.datos)
+
+    def actualizar(self, datos):
+        self.datos = datos
+
+    def iniciar(self):
+        self.app.run(host="0.0.0.0", port=8080, debug=False)
+
+
+                  
+###### codigo del controlador #########
+
+
+
+                  
+import time
+import threading
+import requests
+from datetime import datetime
+
+from modelo import ModeloClima
+from vista import VistaWeb
+
+# 🔐 TOKEN TELEGRAM
+TOKEN = " escribir aqui el token propio:AAFbgbEbZEnfKsp5gTmKrFUVcK0O4puVgiQ"
+CHAT_ID = None
+URL = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
+
+modelo = ModeloClima()
+vista = VistaWeb()
+
+alerta_enviada = False
+sensor_conectado = True
+
+def enviar_mensaje(mensaje):
+    if CHAT_ID:
+        requests.post(URL, data={"chat_id": CHAT_ID, "text": mensaje})
+
+def leer_telegram():
+    global CHAT_ID
+    offset = 0
+    while True:
+        r = requests.get(
+            f"https://api.telegram.org/bot{TOKEN}/getUpdates?offset={offset}"
+        ).json()
+
+        for update in r.get("result", []):
+            offset = update["update_id"] + 1
+            CHAT_ID = update["message"]["chat"]["id"]
+            texto = update["message"]["text"]
+
+            if texto == "/temp":
+                enviar_mensaje("📡 Enviando datos climáticos...")
+            if texto.lower() == "finalizar":
+                enviar_mensaje("🛑 Bot detenido")
+                return
+        time.sleep(2)
+
+def ciclo_principal():
+    global alerta_enviada, sensor_conectado
+
+    while True:
+        temp, hum = modelo.leer_datos()
+
+        if temp is None:
+            if sensor_conectado:
+                enviar_mensaje("⚠️ Alerta sensor desconectado")
+                sensor_conectado = False
+        else:
+            sensor_conectado = True
+            estado_led = modelo.controlar_led(temp)
+
+            datos = {
+                "temperatura": temp,
+                "humedad": hum,
+                "led": estado_led,
+                "hora": datetime.now().strftime("%H:%M:%S")
+            }
+
+            vista.actualizar(datos)
+
+            if temp > 28 and not alerta_enviada:
+                enviar_mensaje(
+                    f"🚨 ALERTA TEMPERATURA\n🌡️ {temp} °C\n💡 LED {estado_led}\n⏰ {datos['hora']}"
+                )
+                alerta_enviada = True
+
+            if temp <= 28:
+                alerta_enviada = False
+
+        time.sleep(3)
+
+# 🚀 ARRANQUE
+if __name__ == "__main__":
+    threading.Thread(target=vista.iniciar, daemon=True).start()
+    threading.Thread(target=leer_telegram, daemon=True).start()
+    ciclo_principal()
+                  
